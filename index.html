@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>PAC · Pedido de Equipamento</title>
+<title>PAC · Requisição de Equipamento</title>
 <meta name="theme-color" content="#00304F">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -272,6 +272,10 @@
   .confirm .refbox .l{font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--navy); font-weight:700;}
   .confirm .refbox .v{font-size:13.5px; color:#3A5164; margin-top:4px; line-height:1.5;}
   .confirm .order-id{margin-top:16px; font-size:12px; color:#98A9B8;}
+  .mb-grid{display:flex; gap:8px; margin-top:8px;}
+  .mb-cell{flex:1; background:#fff; border:1.5px solid var(--line); border-radius:10px; padding:8px 6px; text-align:center;}
+  .mb-cell span{display:block; font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:#8398A8; margin-bottom:3px;}
+  .mb-cell strong{font-family:'Barlow Condensed'; font-size:15px; color:var(--ink); letter-spacing:.02em;}
 
   .toast{
     position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:80;
@@ -293,7 +297,7 @@ const LOGO_SRC = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASgAAAEoCAYAAADr
 // >>> Cole aqui o URL da implementação (Web App) do Google Apps Script <<<
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxDCpFNrAtAOj5qZpDGfyphaQbI9KBa6jvpBJF8uMYdMHj3rAVPQYgGwxA0IDu-VqyQfA/exec";
 
-const ESCALOES = ["Sub 12","Sub 14","Sub 16","Sub 18","Sub 20"];
+const ESCALOES = ["Sub 8","Sub 10","Sub 12","Sub 14","Sub 16","Sub 18","Sub 20"];
 
 function icon(name, tint){
   const t = tint || 'var(--navy)';
@@ -334,7 +338,8 @@ let state = {
   sheetSize:null,
   sheetQty:1,
   submitting:false,
-  orderId:null
+  orderId:null,
+  mb:null // { entidade, referencia, valor } quando a ifthenpay devolve a referência
 };
 
 function cartCount(){ return state.cart.reduce((a,l)=>a+l.qty,0); }
@@ -382,7 +387,7 @@ function renderTopbar(){
     <div class="crest"><img src="${LOGO_SRC}" alt="PAC"></div>
     <div class="title">
       <div class="eyebrow">Póvoa Andebol Clube</div>
-      <div class="name">Pedido de Equipamento</div>
+      <div class="name">Requisição de Equipamento</div>
     </div>
     ${state.screen==='catalog'||state.screen==='cart' ? `
     <div class="score" data-action="goto-cart">
@@ -401,8 +406,8 @@ function renderSplash(){
   <div class="splash">
     <div class="crest-big"><img src="${LOGO_SRC}" alt="Póvoa Andebol Clube"></div>
     <div class="eyebrow">Póvoa de Varzim · 2003</div>
-    <h1>Pedido de<br><span>Equipamento</span></h1>
-    <p class="lede">Escolhe o equipamento do teu atleta, confirma o pedido e o clube trata do resto — referência MB e confirmação por e-mail.</p>
+    <h1>Requisição de<br><span>Equipamento</span></h1>
+    <p class="lede">Equipamento / Merchandising<br>Época 2026/2027</p>
     <button class="btn btn-primary" data-action="start" style="max-width:280px;">Novo Pedido</button>
     <div class="meta">Póvoa Andebol Clube · Secção de Equipamentos</div>
   </div>`;
@@ -527,6 +532,7 @@ function renderCart(){
 
 function renderConfirm(){
   const f = state.form;
+  const mb = state.mb;
   return `
   <div class="confirm">
     <div class="tick">
@@ -534,10 +540,20 @@ function renderConfirm(){
     </div>
     <h2>Pedido enviado!</h2>
     <p>Obrigado, ${escapeHtml(f.responsavel.split(' ')[0]||f.responsavel)}. O pedido de equipamento de <strong>${escapeHtml(f.atleta)}</strong> foi registado.</p>
+    ${mb ? `
+    <div class="refbox">
+      <div class="l">Pagamento — Referência Multibanco</div>
+      <div class="mb-grid">
+        <div class="mb-cell"><span>Entidade</span><strong class="num">${escapeHtml(mb.entidade)}</strong></div>
+        <div class="mb-cell"><span>Referência</span><strong class="num">${escapeHtml(mb.referencia)}</strong></div>
+        <div class="mb-cell"><span>Valor</span><strong class="num">${escapeHtml(String(mb.valor))} €</strong></div>
+      </div>
+      <div class="v" style="margin-top:10px;">Podes pagar já em qualquer caixa ATM ou homebanking. Enviámos também estes dados para <strong>${escapeHtml(f.email)}</strong>.</div>
+    </div>` : `
     <div class="refbox">
       <div class="l">Próximo passo — Pagamento</div>
       <div class="v">O clube vai enviar a referência Multibanco (MB) para pagamento através do e-mail <strong>${escapeHtml(f.email)}</strong>. Recebes também aí uma cópia deste pedido.</div>
-    </div>
+    </div>`}
     <div class="order-id">Nº de pedido ${state.orderId}</div>
     <button class="btn btn-primary" data-action="new-order" style="max-width:260px; margin-top:26px;">Fazer Novo Pedido</button>
   </div>`;
@@ -705,12 +721,28 @@ async function finishOrder(){
 
   try{
     if(APPS_SCRIPT_URL && !APPS_SCRIPT_URL.startsWith('COLE_AQUI')){
+      // Envio principal: "no-cors" garante que o pedido é sempre registado
+      // uma única vez (grava na folha, gera a referência MB e envia os
+      // e-mails), mesmo que o browser bloqueie a leitura da resposta.
       await fetch(APPS_SCRIPT_URL, {
         method:'POST',
         mode:'no-cors',
         headers:{'Content-Type':'text/plain;charset=utf-8'},
         body: JSON.stringify(payload)
       });
+
+      // Segunda chamada, só de leitura: vai buscar a referência MB que
+      // acabou de ser gravada, para a mostrar já aqui no ecrã. Se falhar
+      // por qualquer motivo, a app segue em frente na mesma — a referência
+      // vai sempre no e-mail de confirmação.
+      try{
+        const lookupUrl = APPS_SCRIPT_URL + '?action=getmb&orderId=' + encodeURIComponent(orderId);
+        const resp = await fetch(lookupUrl);
+        const json = await resp.json();
+        if(json && json.ok && json.mb){ state.mb = json.mb; }
+      }catch(lookupErr){
+        console.warn('Não foi possível confirmar a referência MB no ecrã (segue por e-mail):', lookupErr);
+      }
     } else {
       console.warn('APPS_SCRIPT_URL não configurado — pedido não foi enviado para a folha de cálculo / e-mail. Payload:', payload);
     }
@@ -727,7 +759,7 @@ function resetAll(){
   state = {
     screen:'splash',
     form:{ atleta:'', escalao:'', responsavel:'', email:'' },
-    cart:[], sheetProduct:null, sheetSize:null, sheetQty:1, submitting:false, orderId:null
+    cart:[], sheetProduct:null, sheetSize:null, sheetQty:1, submitting:false, orderId:null, mb:null
   };
   render();
 }
