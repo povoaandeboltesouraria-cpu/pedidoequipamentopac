@@ -233,6 +233,13 @@
   }
   .size-opt.sel{ background:var(--navy); border-color:var(--navy); color:#fff; }
   .qty-row{display:flex; align-items:center; justify-content:space-between; margin-top:18px;}
+  .pers-row{display:flex; gap:10px;}
+  .pers-field{flex:1;}
+  .pers-field-num{flex:0 0 84px;}
+  .pers-field label{display:block; font-size:11px; font-weight:700; color:var(--navy); margin-bottom:5px; text-transform:uppercase; letter-spacing:.04em;}
+  .pers-field input{width:100%; border:1.5px solid var(--line); border-radius:10px; padding:11px 12px; font-size:15px; font-family:'Inter'; color:var(--ink); background:#fff; outline:none; text-transform:uppercase;}
+  .pers-field input:focus{border-color:var(--navy);}
+  .pers-hint{font-size:11.5px; color:#8398A8; margin-top:7px; line-height:1.4;}
   .stepper{display:flex; align-items:center; gap:14px;}
   .stepper button{
     width:38px; height:38px; border-radius:10px; border:1.5px solid var(--line); background:#fff;
@@ -318,7 +325,7 @@ const PRODUCTS = [
   {id:'tshirt-treino-amarela', name:'T-shirt de Treino Amarela', price:5, icon:'tshirt', tint:'#D9B400', sizes:['8','12','16','XS','S','M','L','XL','2XL','3XL']},
   {id:'sweat-capuz-branca', name:'Sweat Capuz Branca', price:30, icon:'hoodie', tint:'#8C9AA6', sizes:['S','M','L','XL','2XL','3XL']},
   {id:'sweat-treino-azul', name:'Sweat de Treino Azul', price:20, icon:'hoodie', tint:'#004D85', sizes:['12','16','XS','S','M','L','XL','2XL','3XL','4XL']},
-  {id:'camisola-oficial-jogo', name:'Camisola Oficial de Jogo', price:30, icon:'tshirt', tint:'#004D85', sizes:['8','12','16','XS','S','M','L','XL','2XL','3XL','4XL']},
+  {id:'camisola-oficial-jogo', name:'Camisola Oficial de Jogo', price:30, icon:'tshirt', tint:'#004D85', sizes:['8','12','16','XS','S','M','L','XL','2XL','3XL','4XL'], personalizavel:true},
   {id:'calcoes-jogo', name:'Calções de Jogo', price:20, icon:'shorts', tint:'#004D85', sizes:['8','12','16','XS','S','M','L','XL','2XL','3XL','4XL']},
   {id:'polo-azul-marinho', name:'Pólo Azul Marinho', price:25, icon:'polo', tint:'#002C4D', sizes:['S','M','L','XL','2XL','3XL']},
   {id:'calcoes-saida', name:'Calções de Saída', price:20, icon:'shorts', tint:'#0A1F33', sizes:['S','M','L','XL','2XL']},
@@ -337,6 +344,8 @@ let state = {
   sheetProduct:null,
   sheetSize:null,
   sheetQty:1,
+  sheetNome:'',
+  sheetNumero:'',
   submitting:false,
   orderId:null,
   mb:null // { entidade, referencia, valor } quando a ifthenpay devolve a referência
@@ -510,6 +519,7 @@ function renderCart(){
             <div class="cinfo">
               <div class="n">${l.name}</div>
               <div class="s">${l.size?('Tam. '+l.size+' · '):''}Qtd. ${l.qty}</div>
+              ${(l.nome || l.numero) ? `<div class="s" style="color:var(--navy); font-weight:700;">${l.nome?('Nome: '+escapeHtml(l.nome)):''}${(l.nome&&l.numero)?' · ':''}${l.numero?('Nº '+escapeHtml(l.numero)):''}</div>` : ''}
             </div>
             <div class="cright">
               <div class="p num">${euro(l.qty*l.unitPrice)}</div>
@@ -577,6 +587,20 @@ function renderSheet(){
       <div class="size-grid">
         ${p.sizes.map(s=>`<div class="size-opt ${state.sheetSize===s?'sel':''}" data-action="pick-size" data-size="${s}">${s}</div>`).join('')}
       </div>` : ''}
+      ${p.personalizavel ? `
+      <div class="grp-label">Personalização da camisola (opcional)</div>
+      <div class="pers-row">
+        <div class="pers-field">
+          <label>Nome</label>
+          <input type="text" id="in-sheet-nome" maxlength="14" placeholder="Ex: RAFA" value="${escapeAttr(state.sheetNome)}">
+        </div>
+        <div class="pers-field pers-field-num">
+          <label>Número</label>
+          <input type="text" inputmode="numeric" id="in-sheet-numero" maxlength="2" placeholder="Ex: 7" value="${escapeAttr(state.sheetNumero)}">
+        </div>
+      </div>
+      <div class="pers-hint">Deixa em branco se ainda não souberes, ou se preferires a camisola sem personalização.</div>
+      ` : ''}
       <div class="qty-row">
         <div class="grp-label" style="margin:0;">Quantidade</div>
         <div class="stepper">
@@ -610,6 +634,8 @@ function attachHandlers(){
   bindLive('in-escalao','form.escalao');
   bindLive('in-responsavel','form.responsavel');
   bindLive('in-email','form.email');
+  bindLive('in-sheet-nome','sheetNome');
+  bindLive('in-sheet-numero','sheetNumero');
   const selEsc = document.getElementById('in-escalao');
   if(selEsc) selEsc.addEventListener('change', (e)=>{ state.form.escalao = e.target.value; });
 }
@@ -637,6 +663,8 @@ function onAction(e){
     state.sheetProduct = p;
     state.sheetSize = null;
     state.sheetQty = 1;
+    state.sheetNome = '';
+    state.sheetNumero = '';
     render();
   }
   else if(action==='close-sheet'){
@@ -666,11 +694,13 @@ function addToCart(){
   const p = state.sheetProduct;
   if(p.sizes && !state.sheetSize) return;
   const size = state.sheetSize;
-  const key = p.id + '::' + (size||'unico');
+  const nome = p.personalizavel ? state.sheetNome.trim().toUpperCase() : '';
+  const numero = p.personalizavel ? state.sheetNumero.trim() : '';
+  const key = p.id + '::' + (size||'unico') + (p.personalizavel ? ('::'+nome+':'+numero) : '');
   const existing = state.cart.find(l=>l.key===key);
   if(existing){ existing.qty += state.sheetQty; }
   else{
-    state.cart.push({ key, id:p.id, name:p.name, size, qty:state.sheetQty, unitPrice:p.price });
+    state.cart.push({ key, id:p.id, name:p.name, size, qty:state.sheetQty, unitPrice:p.price, nome:nome||null, numero:numero||null });
   }
   state.sheetProduct = null;
   render();
@@ -715,7 +745,7 @@ async function finishOrder(){
     escalao: state.form.escalao,
     responsavel: state.form.responsavel,
     email: state.form.email,
-    itens: state.cart.map(l=>({ artigo:l.name, tamanho:l.size||'-', quantidade:l.qty, precoUnitario:l.unitPrice, subtotal:+(l.qty*l.unitPrice).toFixed(2) })),
+    itens: state.cart.map(l=>({ artigo:l.name, tamanho:l.size||'-', quantidade:l.qty, precoUnitario:l.unitPrice, subtotal:+(l.qty*l.unitPrice).toFixed(2), nomeCamisola:l.nome||'', numeroCamisola:l.numero||'' })),
     total: +cartTotal().toFixed(2)
   };
 
@@ -759,7 +789,7 @@ function resetAll(){
   state = {
     screen:'splash',
     form:{ atleta:'', escalao:'', responsavel:'', email:'' },
-    cart:[], sheetProduct:null, sheetSize:null, sheetQty:1, submitting:false, orderId:null, mb:null
+    cart:[], sheetProduct:null, sheetSize:null, sheetQty:1, sheetNome:'', sheetNumero:'', submitting:false, orderId:null, mb:null
   };
   render();
 }
